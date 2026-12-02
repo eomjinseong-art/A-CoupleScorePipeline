@@ -1,0 +1,40 @@
+name: refill-queue
+on:
+  schedule:
+    - cron: "50 4 * * 1"   # 13:50 KST Monday
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Generate even if more than 3 weeks remain"
+        type: boolean
+        default: false
+      count:
+        description: "How many episodes to add (0 = two weeks)"
+        type: string
+        default: "3"
+permissions:
+  contents: write
+jobs:
+  refill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Generate reconcile episodes if low
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force && 'true' || 'false' }}
+          COUNT: ${{ github.event.inputs.count || '0' }}
+        run: python3 generate_reconcile_queue.py
+      - name: Commit queue
+        run: |
+          git add data/reconcile_episodes.json
+          if git diff --cached --quiet; then echo "no queue changes"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: refill reconcile queue [skip ci]"
+          for i in 1 2 3; do git pull --rebase -q && git push && exit 0; sleep 5; done
+          echo "::error::queue push failed"; exit 1
