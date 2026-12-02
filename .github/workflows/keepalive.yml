@@ -1,0 +1,45 @@
+name: keepalive
+on:
+  schedule:
+    - cron: "17 4 * * 0"   # 13:17 KST Sunday — weekly repo activity so public scheduled workflows stay enabled
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 8
+      - name: Record keepalive timestamp and push
+        run: |
+          mkdir -p .keepalive
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > .keepalive/timestamp
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .keepalive/timestamp
+          if git diff --cached --quiet; then
+            echo "timestamp unchanged"
+            exit 0
+          fi
+          git commit -m "chore: keepalive [skip ci]"
+          for i in 1 2 3; do
+            git pull --rebase -q && git push && exit 0
+            git rebase --abort >/dev/null 2>&1 || true
+            sleep 4
+          done
+          echo "::warning::keepalive push failed; will retry next week"
+      - name: Re-enable workflows disabled for inactivity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows?per_page=100" \
+            --jq '.workflows[] | select(.state=="disabled_inactivity") | [.id,.path] | @tsv' \
+          | while IFS=$'\t' read -r id path; do
+              [ -z "$id" ] && continue
+              echo "enabling $path ($id)"
+              gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${id}/enable"
+            done
